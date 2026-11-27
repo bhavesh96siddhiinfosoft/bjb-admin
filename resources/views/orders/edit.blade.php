@@ -1482,23 +1482,35 @@
                         driverFcm = '';
                     let vendorTaxAmount = 0;
                     let vendorBaseAmount = 0;
+                    // Order numbers restart, so wallet entries with this order number can belong
+                    // to an older order: only entries dated on or after this order's createdAt count.
+                    const orderCreatedAt = (orderData.createdAt && typeof orderData.createdAt.toMillis === 'function') ? orderData.createdAt.toMillis() : 0;
                     const walletSnapshot = await database.collection('wallet')
                         .where('user_id', '==', vendorId)
                         .where('order_id', '==', orderData.id)
-                        .where('isTopUp', '==', true)
                         .get();
 
+                    let vendorAlreadyRefunded = false;
                     for (const doc of walletSnapshot.docs) {
                         const data = doc.data();
-                        if (data.payment_method == 'tax') {
-                            vendorTaxAmount = parseFloat(data.amount);
-                        } else {
-                            vendorBaseAmount = parseFloat(data.amount);
+                        const entryAt = (data.date && typeof data.date.toMillis === 'function') ? data.date.toMillis() : 0;
+                        if (orderCreatedAt && entryAt && entryAt < orderCreatedAt) {
+                            continue;
                         }
-                        vendorAmount += parseFloat(data.amount || 0);
+                        if (data.isTopUp === true) {
+                            if (data.payment_method == 'tax') {
+                                vendorTaxAmount += parseFloat(data.amount || 0);
+                            } else {
+                                vendorBaseAmount += parseFloat(data.amount || 0);
+                            }
+                            vendorAmount += parseFloat(data.amount || 0);
+                        } else if (typeof data.note === 'string' && data.note.indexOf('refunded to customer') !== -1) {
+                            vendorAlreadyRefunded = true;
+                        }
                     }
 
-                    if (vendorAmount) {
+                    // Already taken back (e.g. the restaurant cancelled first): don't take it twice.
+                    if (vendorAmount && !vendorAlreadyRefunded) {
                         const vendorDoc = await database.collection('users').doc(vendorId).get();
                         if (vendorDoc.exists) {
                             const vendorData = vendorDoc.data();
