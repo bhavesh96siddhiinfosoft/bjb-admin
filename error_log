@@ -1,0 +1,2 @@
+[07-Apr-2026 14:02:41 UTC] PHP Fatal error:  Cannot redeclare App\Http\Controllers\UserController::payWithPawapay() in /home/bjbtwnqb/public_html/admin/app/Http/Controllers/UserController.php on line 317
+[07-Apr-2026 14:03:39 UTC] PHP Fatal error:  Cannot redeclare App\Http\Controllers\UserController::payWithPawapay() in /home/bjbtwnqb/public_html/admin/app/Http/Controllers/UserController.php on line 326
