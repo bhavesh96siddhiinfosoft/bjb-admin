@@ -1022,6 +1022,30 @@
                 $('#addPreparationTimeModal').modal('show');
             });
 
+            // The store is credited for an order only once. Before, every run of the Submit button below wrote a new
+            // "Order amount credited" line and added to the wallet again: tapping Submit several times, or accepting
+            // the same order a second time (e.g. after a driver rejected it), credited the store again each time.
+            var acceptInProgress = false;
+
+            // True if this store owner already has an "Order amount credited" line for this order. Order numbers
+            // restart, so lines dated before this order was created belong to an older order and don't count.
+            async function isOrderAlreadyCredited() {
+                const orderSnap = await database.collection('restaurant_orders').doc(id).get();
+                const orderCreatedAt = (orderSnap.exists && orderSnap.data().createdAt && typeof orderSnap.data().createdAt.toMillis === 'function') ? orderSnap.data().createdAt.toMillis() : 0;
+                const walletSnap = await database.collection('wallet')
+                    .where('user_id', '==', vendorAuthor)
+                    .where('order_id', '==', id)
+                    .get();
+                return walletSnap.docs.some(function(doc) {
+                    const data = doc.data();
+                    const entryAt = (data.date && typeof data.date.toMillis === 'function') ? data.date.toMillis() : 0;
+                    if (orderCreatedAt && entryAt && entryAt < orderCreatedAt) {
+                        return false;
+                    }
+                    return data.isTopUp === true && data.note === 'Order amount credited';
+                });
+            }
+
             $('#add-prepare-time-btn').click(async function() {
                 if (parseInt(subscriptionTotalOrders) == 0) {
                     alert('{{ trans('lang.can_not_accept_more_orders') }}');
@@ -1034,6 +1058,12 @@
                         $('#add_prepare_time_error').text('{{ trans('lang.add_prepare_time_error') }}');
                         return false;
                     }
+                    // Run once: further taps while this is saving are ignored.
+                    if (acceptInProgress) {
+                        return false;
+                    }
+                    acceptInProgress = true;
+                    $('#add-prepare-time-btn').prop('disabled', true);
                     var date = firebase.firestore.FieldValue.serverTimestamp();
                     if (isSelfDeliveryByVendor && isSelfDeliveryGlobally && !orderTakeAwayOption) {
                         var deliveryman = $('#deliveryman_list').val();
@@ -1078,6 +1108,13 @@
                     }
 
                     database.collection('restaurant_orders').doc(id).update(updatedData).then(async function(result) {
+
+                        // Accepted again (or a repeat run): the store already has this order's credit, so don't
+                        // credit it, add to the wallet or count it on the subscription again.
+                        if (await isOrderAlreadyCredited()) {
+                            callAjax();
+                            return;
+                        }
 
                         var wId = database.collection('temp').doc().id;
                         database.collection('wallet').doc(wId).set({
@@ -1132,10 +1169,16 @@
                                                 .wallet_amount);
                                         }
                                         newVendorWallet = vendorWallet + vendorAmount + parseFloat(orderTaxAmount);
+                                        // Add to the stored balance instead of writing "old balance + amount", so two
+                                        // saves at the same moment can't overwrite each other. Kept as before when the
+                                        // stored balance is missing or not a number.
+                                        var creditAmount = parseFloat(vendorAmount) + (parseFloat(orderTaxAmount) || 0);
+                                        var walletUpdate = (typeof vendordata.wallet_amount === 'number' && !isNaN(vendordata.wallet_amount)) ?
+                                            firebase.firestore.FieldValue.increment(creditAmount) :
+                                            parseFloat(newVendorWallet);
                                         database.collection('users').doc(
                                             vendorAuthor).update({
-                                            'wallet_amount': parseFloat(
-                                                newVendorWallet)
+                                            'wallet_amount': walletUpdate
                                         }).then(async function(result) {
                                             callAjax();
                                         })
@@ -1144,6 +1187,11 @@
                                     }
                                 });
                         });
+                    }).catch(function(error) {
+                        // Saving failed: let the user try again.
+                        console.log(error);
+                        acceptInProgress = false;
+                        $('#add-prepare-time-btn').prop('disabled', false);
                     });
                 }
             });
